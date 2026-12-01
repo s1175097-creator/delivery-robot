@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>小小快递员 · Delivery Robot（INT6064 教学游戏）</title>
+<style>
+  :root{
+    --bg:#f6f4ec; --card:#fffdf6; --ink:#2f3b34; --muted:#6b6b5e;
+    --green:#2f6f57; --green-dark:#255a47; --line:#d9d4c3;
+    --pack:#e0a33e; --house:#4a7fd1; --path:#cfe3d8; --wall:#3f4a3c;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    display:flex; justify-content:center; padding:22px 16px 34px;
+  }
+  .wrap{display:flex; gap:22px; align-items:flex-start; max-width:1080px; width:100%;}
+  .board{flex:0 0 auto}
+  h1{font-size:20px; margin:0 0 2px; letter-spacing:.5px}
+  .sub{color:var(--muted); font-size:12px; margin-bottom:12px}
+  canvas{background:var(--card); border-radius:14px; box-shadow:0 6px 18px rgba(60,70,60,.08); display:block}
+  .status{margin-top:10px; font-size:13.5px; line-height:1.5; color:var(--ink);
+          background:var(--card); border:1px solid var(--line); border-radius:10px; padding:9px 12px; min-height:44px}
+  .panel{flex:1 1 auto; min-width:300px}
+  .lvl{font-size:16px; font-weight:700; color:var(--green)}
+  .hint{font-size:12.5px; color:var(--muted); line-height:1.55; margin:5px 0 12px}
+  .label{font-size:12px; font-weight:700; letter-spacing:.4px; color:var(--ink); margin-bottom:6px}
+  .code{background:var(--card); border:1px solid var(--line); border-radius:10px;
+        padding:10px 12px; min-height:150px; max-height:230px; overflow:auto;
+        font-family:"SF Mono",Menlo,Consolas,monospace; font-size:13px; line-height:1.65; white-space:pre-wrap}
+  .code .rep{color:var(--green); font-weight:700}
+  .code .empty{color:#a9a396}
+  .row{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+  button{
+    font-family:inherit; font-size:13px; padding:8px 12px; border-radius:9px;
+    border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer;
+    transition:.15s; }
+  button:hover:not(:disabled){border-color:#bdb6a2; transform:translateY(-1px)}
+  button:disabled{opacity:.45; cursor:not-allowed}
+  button.main{background:var(--green); border-color:var(--green); color:#fff; font-weight:700}
+  button.main:hover:not(:disabled){background:var(--green-dark)}
+  .repbox{display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13px; color:var(--muted)}
+  input[type=number]{width:56px; padding:6px 8px; font-size:13px; border:1px solid var(--line); border-radius:8px; background:var(--card)}
+  .foot{margin-top:14px; font-size:11.5px; color:#a9a396; line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="board">
+    <h1>小小快递员</h1>
+    <div class="sub">写好一段程序，让机器人取包裹再送回家</div>
+    <canvas id="cv" width="558" height="558"></canvas>
+    <div class="status" id="status">写好程序后，点「运行」。</div>
+  </div>
+
+  <div class="panel">
+    <div class="lvl" id="lvlName"></div>
+    <div class="hint" id="lvlHint"></div>
+
+    <div class="label">我的程序</div>
+    <div class="code" id="code"><span class="empty">（还没有指令）</span></div>
+
+    <div class="row">
+      <button onclick="add('F')">↑ 前进</button>
+      <button onclick="add('L')">↰ 左转</button>
+      <button onclick="add('R')">↱ 右转</button>
+    </div>
+
+    <div class="repbox">
+      重复
+      <input type="number" id="repCount" value="3" min="2" max="9">
+      次
+      <button onclick="startRepeat()">开始重复</button>
+      <button onclick="endRepeat()">结束重复</button>
+    </div>
+
+    <div class="row">
+      <button class="main" id="runBtn" onclick="run()">▶ 运行</button>
+      <button onclick="undo()">撤销</button>
+      <button onclick="clearAll()">清空</button>
+    </div>
+    <div class="row">
+      <button onclick="resetLevel()">↺ 重来</button>
+      <button onclick="nextLevel()">下一关 →</button>
+    </div>
+
+    <div class="foot">
+      提示：重复块里可以放多条指令；一次只开一个重复块，写完记得点「结束重复」。
+    </div>
+  </div>
+</div>
+
+<script>
+/* ------------------------------------------------------------------
+   小小快递员 · 教学游戏
+   学生不直接操控机器人，而是写一段「程序」：前进 / 左转 / 右转 / 重复 N 次。
+   程序逐条执行；撞墙会停下并指出第几条指令出错，学生修改后重跑。
+   计算思维：算法（顺序、循环）、分解、抽象、调试、评估。
+------------------------------------------------------------------- */
+
+const CELL = 58, N = 9, PAD = 14;
+const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];      // 上 右 下 左
+const DIRNAME = ['上','右','下','左'];
+
+const LEVELS = [
+  {
+    name:'第 1 关 · 直线送达',
+    hint:'先拿包裹，再送到蓝色房子。这一关只需要「前进」，想一想：一共要走几格？',
+    walls:[],
+    start:{x:1,y:8,dir:0}, package:{x:1,y:3}, house:{x:1,y:1},
+    par:7
+  },
+  {
+    name:'第 2 关 · 绕开障碍',
+    hint:'墙挡住去路，要转弯了。把任务拆成「先向上、再向右、再向上」几段，分别要写几条指令？',
+    walls:[[3,6],[3,5],[3,4],[6,2],[6,3],[6,4]],
+    start:{x:1,y:8,dir:0}, package:{x:1,y:2}, house:{x:5,y:2},
+    par:14
+  },
+  {
+    name:'第 3 关 · 重复的力量',
+    hint:'这段路有明显的重复：前进、前进、左转……能不能用「重复」把指令变少？',
+    walls:[[2,2],[2,3],[2,4],[2,5],[2,6],[7,3],[7,4],[7,5]],
+    start:{x:1,y:8,dir:0}, package:{x:4,y:8}, house:{x:7,y:8},
+    par:12
+  }
+];
+
+let levelIdx = 0;
+let program = [];        // 顶层指令
+let openRep = null;      // 当前打开的重复块 body 数组
+let robot = {x:0,y:0,dir:0};
+let hasPackage = false;
+let trail = [];
+let steps = [];
+let stepIdx = 0;
+let running = false;
+let timer = null;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+/* ---------------------------- 程序编辑 ---------------------------- */
+function add(cmd){
+  if(running) return;
+  const list = openRep || program;
+  list.push({type:cmd});
+  renderCode(); draw();
+}
+
+function startRepeat(){
+  if(running) return;
+  if(openRep){ setStatus('一次只能用一层的重复块：先点「结束重复」，再开新的。'); return; }
+  let n = parseInt(document.getElementById('repCount').value, 10);
+  if(!Number.isFinite(n) || n < 2) n = 2;
+  if(n > 9) n = 9;
+  const block = {type:'REP', count:n, body:[]};
+  program.push(block);
+  openRep = block.body;
+  renderCode();
+}
+
+function endRepeat(){
+  if(running) return;
+  if(!openRep){ setStatus('现在没有打开的重复块。'); return; }
+  openRep = null;
+  renderCode();
+}
+
+function undo(){
+  if(running) return;
+  if(openRep){
+    if(openRep.length){ openRep.pop(); }
+    else {
+      for(let i=program.length-1;i>=0;i--){
+        if(program[i].type==='REP' && program[i].body===openRep){ program.splice(i,1); break; }
+      }
+      openRep = null;
+    }
+  } else if(program.length){
+    program.pop();
+  }
+  renderCode(); draw();
+}
+
+function clearAll(){
+  if(running) return;
+  program = []; openRep = null; renderCode(); draw();
+  setStatus('程序已清空。');
+}
+
+/* ---------------------------- 显示程序 ---------------------------- */
+function renderCode(){
+  const el = document.getElementById('code');
+  const lines = [];
+  const walk = (items, indent) => {
+    for(const it of items){
+      if(it.type === 'REP'){
+        lines.push(`${'    '.repeat(indent)}<span class="rep">重复 ${it.count} 次：</span>`);
+        walk(it.body, indent+1);
+      } else {
+        const name = {F:'前进', L:'左转', R:'右转'}[it.type];
+        lines.push(`${'    '.repeat(indent)}${name}`);
+      }
+    }
+  };
+  walk(program, 0);
+  el.innerHTML = lines.length ? lines.join('\n') : '<span class="empty">（还没有指令）</span>';
+  el.scrollTop = el.scrollHeight;
+}
+
+/* ---------------------------- 关卡 ---------------------------- */
+function loadLevel(i){
+  levelIdx = (i + LEVELS.length) % LEVELS.length;
+  const lv = LEVELS[levelIdx];
+  robot = {x:lv.start.x, y:lv.start.y, dir:lv.start.dir};
+  hasPackage = false; trail = []; program = []; openRep = null;
+  running = false; steps = []; stepIdx = 0;
+  if(timer){ clearInterval(timer); timer = null; }
+  document.getElementById('lvlName').textContent = lv.name;
+  document.getElementById('lvlHint').textContent = lv.hint;
+  setStatus('写好程序后，点「运行」。');
+  renderCode(); draw();
+}
+
+function resetLevel(){ if(running) return; loadLevel(levelIdx); }
+
+function nextLevel(){
+  if(running) return;
+  if(levelIdx + 1 >= LEVELS.length){
+    setStatus('三关都完成了！试着用更少的指令再走一遍，看看能不能拿到三颗星。');
+    return;
+  }
+  loadLevel(levelIdx + 1);
+}
+
+/* ---------------------------- 运行 ---------------------------- */
+function flatten(items, cap=200, out=[]){
+  for(const it of items){
+    if(out.length >= cap) return out;
+    if(it.type === 'REP'){
+      for(let k=0;k<it.count;k++){ flatten(it.body, cap, out); if(out.length>=cap) break; }
+    } else out.push(it.type);
+  }
+  return out;
+}
+
+function run(){
+  if(running) return;
+  openRep = null; renderCode();
+
+  const lv = LEVELS[levelIdx];
+  steps = flatten(program);
+  if(!steps.length){ setStatus('程序是空的：先加几条指令。'); return; }
+
+  robot = {x:lv.start.x, y:lv.start.y, dir:lv.start.dir};
+  hasPackage = false; trail = []; stepIdx = 0; running = true;
+  toggleButtons(true);
+  setStatus(`共 ${steps.length} 条指令，开始运行……`);
+  draw();
+
+  timer = setInterval(tick, 360);
+}
+
+function tick(){
+  const lv = LEVELS[levelIdx];
+  if(stepIdx >= steps.length){
+    stopRun();
+    if(hasPackage && robot.x === lv.house.x && robot.y === lv.house.y){
+      win();
+    } else {
+      setStatus('程序跑完了，但包裹还没有送进房子。看看差在哪一步？');
+    }
+    return;
+  }
+
+  const ok = exec(steps[stepIdx]);
+  stepIdx++;
+  draw();
+
+  if(!ok){
+    stopRun();
+    setStatus(`第 ${stepIdx} 条指令撞墙了：机器人停在这里。改一改那条指令，再运行一次。`);
+    return;
+  }
+  setStatus(`正在执行第 ${stepIdx} / ${steps.length} 条指令……`);
+}
+
+function exec(cmd){
+  const lv = LEVELS[levelIdx];
+  if(cmd === 'L'){ robot.dir = (robot.dir + 3) % 4; return true; }
+  if(cmd === 'R'){ robot.dir = (robot.dir + 1) % 4; return true; }
+  if(cmd === 'F'){
+    const [dx,dy] = DIRS[robot.dir];
+    const nx = robot.x + dx, ny = robot.y + dy;
+    if(nx < 0 || ny < 0 || nx >= N || ny >= N) return false;
+    if(lv.walls.some(w => w[0] === nx && w[1] === ny)) return false;
+    robot.x = nx; robot.y = ny;
+    trail.push([nx,ny]);
+    if(!hasPackage && nx === lv.package.x && ny === lv.package.y) hasPackage = true;
+    return true;
+  }
+  return true;
+}
+
+function stopRun(){
+  running = false;
+  if(timer){ clearInterval(timer); timer = null; }
+  toggleButtons(false);
+}
+
+function win(){
+  const lv = LEVELS[levelIdx];
+  const used = steps.length;
+  let stars = used <= lv.par ? 3 : (used <= Math.ceil(lv.par*1.5) ? 2 : 1);
+  const s = '★'.repeat(stars) + '☆'.repeat(3-stars);
+  setStatus(`送达成功！用了 ${used} 条指令（三星要求 ≤ ${lv.par} 条），得到 ${s}`);
+}
+
+function toggleButtons(disabled){
+  document.querySelectorAll('button').forEach(b => { if(b.id !== 'runBtn') b.disabled = disabled; });
+  document.getElementById('runBtn').disabled = disabled;
+}
+
+/* ---------------------------- 绘制 ---------------------------- */
+function draw(){
+  const lv = LEVELS[levelIdx];
+  ctx.clearRect(0,0,cv.width,cv.height);
+
+  // 底色 + 网格
+  for(let gx=0;gx<N;gx++){
+    for(let gy=0;gy<N;gy++){
+      const x = PAD + gx*CELL, y = PAD + gy*CELL;
+      ctx.fillStyle = '#fffdf6';
+      ctx.fillRect(x, y, CELL, CELL);
+      ctx.strokeStyle = '#e6e1d2';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x+.5, y+.5, CELL-1, CELL-1);
+    }
+  }
+
+  // 走过的路径
+  ctx.fillStyle = '#cfe3d8';
+  for(const [gx,gy] of trail){
+    ctx.fillRect(PAD+gx*CELL+4, PAD+gy*CELL+4, CELL-8, CELL-8);
+  }
+
+  // 墙
+  ctx.fillStyle = '#3f4a3c';
+  for(const [gx,gy] of lv.walls){
+    roundRect(PAD+gx*CELL+3, PAD+gy*CELL+3, CELL-6, CELL-6, 8);
+    ctx.fill();
+  }
+
+  // 包裹
+  if(!hasPackage){
+    const x = PAD+lv.package.x*CELL, y = PAD+lv.package.y*CELL;
+    ctx.fillStyle = '#e0a33e';
+    roundRect(x+15, y+15, CELL-30, CELL-30, 6); ctx.fill();
+    ctx.strokeStyle = '#b5822c'; ctx.lineWidth = 2;
+    roundRect(x+15, y+15, CELL-30, CELL-30, 6); ctx.stroke();
+    ctx.fillStyle = '#8a6210';
+    ctx.font = 'bold 20px "PingFang SC",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('货', x+CELL/2, y+CELL/2+1);
+  }
+
+  // 房子
+  {
+    const x = PAD+lv.house.x*CELL, y = PAD+lv.house.y*CELL;
+    ctx.fillStyle = '#4a7fd1';
+    roundRect(x+14, y+14, CELL-28, CELL-28, 6); ctx.fill();
+    ctx.strokeStyle = '#2f5fa8'; ctx.lineWidth = 2;
+    roundRect(x+14, y+14, CELL-28, CELL-28, 6); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 16px "PingFang SC",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('家', x+CELL/2, y+CELL/2+1);
+  }
+
+  // 机器人
+  {
+    const x = PAD+robot.x*CELL, y = PAD+robot.y*CELL;
+    ctx.fillStyle = '#2f6f57';
+    ctx.beginPath(); ctx.arc(x+CELL/2, y+CELL/2, CELL/2-12, 0, Math.PI*2); ctx.fill();
+    // 朝向箭头
+    const [dx,dy] = DIRS[robot.dir];
+    const cx = x+CELL/2, cy = y+CELL/2;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx+dx*18, cy+dy*18);
+    ctx.lineTo(cx-dy*8+dx*5, cy+dx*8+dy*5);
+    ctx.lineTo(cx+dy*8+dx*5, cy-dx*8+dy*5);
+    ctx.closePath(); ctx.fill();
+  }
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function setStatus(t){ document.getElementById('status').textContent = t; }
+
+/* ---------------------------- 启动 ---------------------------- */
+loadLevel(0);
+window.addEventListener('keydown', e => {
+  if(running) return;
+  if(e.key === 'ArrowUp' || e.key === 'w') add('F');
+  if(e.key === 'ArrowLeft' || e.key === 'a') add('L');
+  if(e.key === 'ArrowRight' || e.key === 'd') add('R');
+  if(e.key === 'Enter') run();
+});
+</script>
+</body>
+</html>
